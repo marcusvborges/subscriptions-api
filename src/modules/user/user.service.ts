@@ -39,7 +39,12 @@ export class UserService {
 
     const savedUser = await this.userRepository.save(user);
 
-    return savedUser;
+    return {
+      id: savedUser.id,
+      fullName: savedUser.fullName,
+      email: savedUser.email,
+      role: savedUser.role,
+    } satisfies ResponseUserDto;
   }
 
   findAll() {
@@ -78,7 +83,13 @@ export class UserService {
   }
 
   async update(id: string, updateUserDto: UpdateUserDto) {
-    const user = await this.findOne(id);
+    const user = await this.userRepository.findOne({
+      where: { id },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
 
     if (updateUserDto.email && user.email !== updateUserDto.email) {
       const standardizedEmail = updateUserDto.email.trim().toLowerCase();
@@ -106,7 +117,14 @@ export class UserService {
   }
 
   async remove(id: string) {
-    const user = await this.findOne(id);
+    const user = await this.userRepository.findOne({
+      where: { id },
+    });
+
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
     await this.userRepository.softRemove(user);
     return { message: 'User deactivated' };
   }
