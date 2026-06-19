@@ -11,7 +11,8 @@ import { Subscription } from './entities/subscription.entity';
 import { Repository } from 'typeorm';
 import { PlanService } from '../plan/plan.service';
 import { UserService } from '../user/user.service';
-import { PlanPrice } from '../plan/entities/plan-price.entity';
+import { DomainEventPublisherService } from '../messaging/publishers/domain-event.publisher';
+import { SubscriptionCreatedEvent } from '../messaging/event/subscription/subscription-created.event';
 
 @Injectable()
 export class SubscriptionService {
@@ -21,6 +22,7 @@ export class SubscriptionService {
     private readonly userService: UserService,
     @Inject(forwardRef(() => PlanService))
     private readonly planService: PlanService,
+    private readonly publisher: DomainEventPublisherService,
   ) {}
 
   async create(
@@ -32,17 +34,14 @@ export class SubscriptionService {
     const plan = await this.planService.findOne(createSubscriptionDto.planId);
     if (!plan) throw new NotFoundException('Plan not found or inactive');
 
-    let planPrice: PlanPrice | undefined;
-    if (createSubscriptionDto.planPriceId) {
-      planPrice = await this.planService.findPriceById(
-        createSubscriptionDto.planPriceId,
+    const planPrice = await this.planService.findPriceById(
+      createSubscriptionDto.planPriceId,
+    );
+    if (!planPrice) throw new NotFoundException('Plan price not found');
+    if (planPrice.plan.id !== plan.id) {
+      throw new BadRequestException(
+        'Plan price does not belong to the selected plan',
       );
-      if (!planPrice) throw new NotFoundException('Plan price not found');
-      if (planPrice.plan.id !== plan.id) {
-        throw new BadRequestException(
-          'Plan price does not belong to the selected plan',
-        );
-      }
     }
 
     const activeSubscription = await this.subscriptionRepository.findOne({
@@ -65,7 +64,17 @@ export class SubscriptionService {
       expiresAt,
     });
 
-    return await this.subscriptionRepository.save(subscription);
+    await this.subscriptionRepository.save(subscription);
+
+    await this.publisher.publish(
+      new SubscriptionCreatedEvent({
+        subscriptionId: subscription.id,
+        userId: user.id,
+        planId: plan.id,
+      }),
+    );
+
+    return subscription;
   }
 
   findAll() {

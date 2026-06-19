@@ -13,7 +13,7 @@ export class Subscription extends BaseEntity {
   plan!: Plan;
 
   @ManyToOne(() => PlanPrice, { eager: true, nullable: true })
-  price?: PlanPrice;
+  price!: PlanPrice;
 
   @Column({ default: true })
   active!: boolean;
