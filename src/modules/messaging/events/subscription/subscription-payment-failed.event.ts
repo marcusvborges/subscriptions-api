@@ -1,11 +1,6 @@
 import { BaseEvent } from '../../contracts/base-event';
 import { EventNames } from '../../contracts/event-names';
-
-export interface SubscriptionPaymentFailedPayload {
-  subscriptionId: string;
-  userId: string;
-  planId: string;
-}
+import { SubscriptionPaymentFailedPayload } from './subscription-payment-failed.payload';
 
 export class SubscriptionPaymentFailedEvent extends BaseEvent<SubscriptionPaymentFailedPayload> {
   eventType = EventNames.SubscriptionPaymentFailed;

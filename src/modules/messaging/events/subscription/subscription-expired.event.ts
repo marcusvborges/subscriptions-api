@@ -1,11 +1,6 @@
 import { BaseEvent } from '../../contracts/base-event';
 import { EventNames } from '../../contracts/event-names';
-
-export interface SubscriptionExpiredPayload {
-  subscriptionId: string;
-  userId: string;
-  planId: string;
-}
+import { SubscriptionExpiredPayload } from './subscription-expired.payload';
 
 export class SubscriptionExpiredEvent extends BaseEvent<SubscriptionExpiredPayload> {
   eventType = EventNames.SubscriptionExpired;
