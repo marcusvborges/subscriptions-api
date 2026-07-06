@@ -12,7 +12,7 @@ import { Repository } from 'typeorm';
 import { PlanService } from '../plan/plan.service';
 import { UserService } from '../user/user.service';
 import { DomainEventPublisherService } from '../messaging/publishers/domain-event.publisher';
-import { SubscriptionCreatedEvent } from '../messaging/event/subscription/subscription-created.event';
+import { SubscriptionCreatedEvent } from '../messaging/events/subscription/subscription-created.event';
 
 @Injectable()
 export class SubscriptionService {
@@ -66,7 +66,7 @@ export class SubscriptionService {
 
     await this.subscriptionRepository.save(subscription);
 
-    await this.publisher.publish(
+    this.publisher.publish(
       new SubscriptionCreatedEvent({
         subscriptionId: subscription.id,
         userId: user.id,

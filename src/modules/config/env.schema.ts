@@ -11,8 +11,13 @@ export const envSchema = z.object({
   DB_NAME: z.string(),
 
   JWT_SECRET: z.string().min(1),
+  JWT_EXPIRATION: z.coerce.number().positive(),
 
   REDIS_URL: z.string().min(1),
+
+  RABBITMQ_URL: z.string().min(1),
+  RABBITMQ_EXCHANGE: z.string().min(1),
+  RABBITMQ_AUDIT_QUEUE: z.string().min(1),
 });
 
 type RawEnv = z.infer<typeof envSchema>;

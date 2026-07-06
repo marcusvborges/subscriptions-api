@@ -7,24 +7,17 @@
 ![Docker](https://img.shields.io/badge/docker-blue)
 ![License](https://img.shields.io/github/license/marcusvborges/subscriptions-api)
 
-A modular and production-oriented backend API for managing users, plans, and subscriptions.
+A backend API built with NestJS to explore scalable architectures, event-driven communication, authentication, and subscription lifecycle management.
 
 ---
 
 ## About the Project
 
-This project is a production-oriented **Subscription Management API** designed to explore scalable backend architecture patterns for SaaS applications.
+This project is a **Subscription Management API** built to explore modern backend engineering practices through a realistic SaaS-oriented domain.
 
-The system focuses on:
+Besides implementing user authentication, plans and subscription management, the project serves as a practical reference for architectural patterns commonly found in production systems, including asynchronous messaging, event-driven workflows, background processing, caching, and scalable application design.
 
-- Authentication & authorization
-- Subscription lifecycle management
-- RBAC access control
-- Refresh token rotation
-- Modular domain organization
-- Extensibility for future multi-tenant evolution
-
-The project is intentionally generic and not tied to any billing provider, allowing it to be reused across different systems that require subscription-based access control.
+The implementation remains intentionally independent from any payment provider, allowing the core domain to evolve without external vendor coupling.
 
 ---
 
@@ -59,6 +52,14 @@ The project is intentionally generic and not tied to any billing provider, allow
 - Historical data preservation
 - Temporal subscription validation
 
+### Messaging
+
+- Domain Events
+- RabbitMQ Topic Exchange
+- Event Publisher abstraction
+- RabbitMQ consumers
+- Decoupled event processing
+
 ### Additional Features
 - Global validation pipes
 - Centralized configuration module
@@ -81,6 +82,7 @@ The project is intentionally generic and not tied to any billing provider, allow
 | **Jest** | Testing |
 | **Docker** | Containerization |
 | **Swagger** | API documentation |
+| **RabbitMQ** | Messaging |
 
 ---
 
@@ -89,21 +91,33 @@ The project is intentionally generic and not tied to any billing provider, allow
 The project follows a modular layered architecture inspired by clean architecture principles.
 
 ```text
-Controller → Service → Repository → Database
+Controller
+    ↓
+Service
+    ├── Repository → PostgreSQL
+    └── Domain Events
+              ↓
+     DomainEventPublisher
+              ↓
+   RabbitMQ Topic Exchange
+              ↓
+    Background Consumers
 ```
 
-The application is organized using a modular domain-oriented structure.
+Organized using a modular domain-oriented structure.
 
 ```
 src/modules
 ├── auth/            # Authentication & authorization
-├── user/            # User management
+├── cache/           # Redis caching abstraction
+├── config/          # Environment & app configuration
+├── database/        # Database configuration & migrations
+├── hash/            # Password hashing abstraction
+├── messaging/       # RabbitMQ integration, publishers and consumers
 ├── plan/            # Subscription plans & pricing
 ├── subscription/    # Subscription lifecycle
-├── cache/           # Redis caching abstraction
-├── database/        # Database configuration & migrations
-├── config/          # Environment & app configuration
-└── hash/            # Password hashing abstraction
+└── user/            # User management
+
 ```
 
 Each module encapsulates its own controllers, services, DTOs, entities, and business rules, helping maintain separation of concerns, scalability, and maintainability.
@@ -168,6 +182,11 @@ JWT_SECRET=your_jwt_secret
 JWT_EXPIRATION=3600
 
 REDIS_URL=redis://localhost:6379
+
+RABBITMQ_URL=amqp://admin:admin@localhost:5672
+RABBITMQ_EXCHANGE=domain.events
+
+RABBITMQ_AUDIT_QUEUE=audit.queue
 ```
 
 ---
@@ -243,6 +262,8 @@ pnpm run test:cov
 
 ### Current Coverage Focus
 
+- AuthService
+- UserService
 - PlanService
 - SubscriptionService
 - Business rule validation
@@ -250,6 +271,32 @@ pnpm run test:cov
 - Edge cases and failure handling
 
 The testing strategy avoids direct database access during unit tests to ensure fast and deterministic execution.
+
+---
+
+## Current Messaging Flow
+
+Implemented events:
+
+- subscription.created
+
+Implemented consumer:
+
+- AuditConsumer
+
+Planned events:
+
+- subscription.activated
+- subscription.expired
+- subscription.cancelled
+- subscription.renewed
+- subscription.payment_failed
+- user.created
+- user.email_verified
+- user.password_reset_requested
+- plan.created
+- plan.updated
+- plan.deleted
 
 ---
 
@@ -268,24 +315,12 @@ src/
 │   ├── config/
 │   ├── database/
 │   ├── hash/
+│   ├── messaging/
 │   ├── plan/
 │   ├── subscription/
 │   ├── user/
 └── main.ts
 ```
-
----
-
-## Future Architectural Goals
-- Event-driven architecture
-- Queue-based background processing
-- Redis-based async workflows
-- Multi-tenant subscription model
-- Organization & Membership architecture
-- Payment provider abstraction
-- Billing webhooks
-- Audit logging
-- Domain-driven design evolution
 
 ---
 
@@ -307,21 +342,26 @@ src/
 - Swagger documentation
 - TypeORM migrations
 - Unit tests for core business services
+- RabbitMQ integration
+- Domain Events
+- Event Publisher
+- RabbitMQ Audit Consumer
 
 
 ### In Progress
-- Expanded test coverage
+- Additional event consumers
+- Retry strategy
+- Dead Letter Queue
+- Outbox Pattern
 - Full E2E tests
-- Queue integration
 - Cache abstraction improvements
 
 ### Planned
-- Cron jobs for subscription expiration
-- Event-driven workflows
+- Subscription expiration scheduler
+- Email notifications
+- Billing provider integration
 - Multi-tenant architecture
-- Admin dashboard (Next.js)
-- Billing provider integration examples
-- Background job processing
+- Admin dashboard
 
 ---
 
