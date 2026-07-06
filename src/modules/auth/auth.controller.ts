@@ -43,7 +43,7 @@ export class AuthController {
       maxAge: 1000 * 60 * 60 * 24 * 7,
     });
 
-    return { user };
+    return { accessToken, user };
   }
 
   @Post('register')

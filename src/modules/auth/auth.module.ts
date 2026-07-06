@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
-import { ConfigModule, ConfigService } from '@nestjs/config';
+import { ConfigModule } from '@nestjs/config';
 
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
@@ -10,26 +10,20 @@ import { UserModule } from '../user/user.module';
 import { HashService } from '../hash/hash.service';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { RefreshToken } from './entities/refresh-token.entity';
+import { TypedConfigService } from '../config/typed-config.service';
 @Module({
   imports: [
     TypeOrmModule.forFeature([RefreshToken]),
     ConfigModule,
     PassportModule,
     JwtModule.registerAsync({
-      imports: [ConfigModule],
-      inject: [ConfigService],
-      useFactory: (configService: ConfigService) => {
-        const jwtSecret = configService.get<string>('JWT_SECRET');
-        if (!jwtSecret) {
-          throw new Error('JWT_SECRET is not defined');
-        }
-        return {
-          secret: jwtSecret,
-          signOptions: {
-            expiresIn: configService.get<string>('JWT_EXPIRES_IN') || '1h',
-          },
-        };
-      },
+      inject: [TypedConfigService],
+      useFactory: (config: TypedConfigService) => ({
+        secret: config.get('JWT_SECRET'),
+        signOptions: {
+          expiresIn: Number(config.get('JWT_EXPIRATION')),
+        },
+      }),
     }),
     UserModule,
   ],

@@ -7,6 +7,6 @@ export class TypedConfigService {
   constructor(private readonly configService: ConfigService) {}
 
   get<K extends keyof EnvSchema>(key: K): EnvSchema[K] {
-    return this.configService.get<EnvSchema[K]>(key)!;
+    return this.configService.getOrThrow<EnvSchema[K]>(key);
   }
 }
