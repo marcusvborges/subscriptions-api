@@ -5,7 +5,7 @@ export abstract class BaseEvent<T> implements DomainEvent<T> {
   readonly eventId: string;
   readonly occurredAt: Date;
 
-  abstract eventType: string;
+  abstract readonly eventType: string;
 
   constructor(public readonly payload: T) {
     this.eventId = randomUUID();

@@ -2,6 +2,7 @@ export const EventNames = {
   SubscriptionCreated: 'subscription.created',
   SubscriptionActivated: 'subscription.activated',
   SubscriptionExpired: 'subscription.expired',
+  SubscriptionPaymentExpired: 'subscription.payment_expired',
   SubscriptionCancelled: 'subscription.cancelled',
   SubscriptionRenewed: 'subscription.renewed',
   SubscriptionPaymentFailed: 'subscription.payment_failed',

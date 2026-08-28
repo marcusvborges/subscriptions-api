@@ -3,6 +3,7 @@ import { User } from '../../user/entities/user.entity';
 import { Plan } from '../../plan/entities/plan.entity';
 import { BaseEntity } from '../../database/entities/base.entity';
 import { PlanPrice } from '../../plan/entities/plan-price.entity';
+import { SubscriptionStatus } from '../enum/subscription-status.enum';
 
 @Entity('subscriptions')
 export class Subscription extends BaseEntity {
@@ -15,8 +16,8 @@ export class Subscription extends BaseEntity {
   @ManyToOne(() => PlanPrice, { eager: true, nullable: true })
   price!: PlanPrice;
 
-  @Column({ default: true })
-  active!: boolean;
+  @Column({ type: 'enum', enum: SubscriptionStatus })
+  status!: SubscriptionStatus;
 
   @Column({ type: 'timestamptz', nullable: true })
   startDate?: Date;
@@ -26,4 +27,7 @@ export class Subscription extends BaseEntity {
 
   @Column({ type: 'timestamptz', nullable: true })
   expiresAt?: Date;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  paymentDueAt?: Date | null;
 }

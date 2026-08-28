@@ -40,4 +40,9 @@ export class SubscriptionController {
   cancel(@Param('id') id: string) {
     return this.subscriptionService.cancel(id);
   }
+
+  @Patch(':id/confirm-payment')
+  confirmPayment(@Param('id') id: string) {
+    return this.subscriptionService.confirmPayment(id);
+  }
 }

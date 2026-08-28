@@ -6,6 +6,7 @@ import { Subscription } from './entities/subscription.entity';
 import { UserModule } from '../user/user.module';
 import { PlansModule } from '../plan/plan.module';
 import { MessagingModule } from '../messaging/messagin.module';
+import { SubscriptionScheduler } from './subscription.scheduler';
 
 @Module({
   imports: [
@@ -15,7 +16,7 @@ import { MessagingModule } from '../messaging/messagin.module';
     MessagingModule,
   ],
   controllers: [SubscriptionController],
-  providers: [SubscriptionService],
+  providers: [SubscriptionService, SubscriptionScheduler],
   exports: [SubscriptionService],
 })
 export class SubscriptionModule {}
