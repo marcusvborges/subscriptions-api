@@ -10,12 +10,16 @@ import { Plan } from './entities/plan.entity';
 import { PlanPrice } from './entities/plan-price.entity';
 import { SubscriptionService } from '../subscription/subscription.service';
 import { BillingInterval } from './enum/billingInterval.enum';
+import { DomainEventPublisherService } from '../messaging/publishers/domain-event.publisher';
 
 describe('PlanService', () => {
   let service: PlanService;
   let mockPlanRepository: Record<string, jest.Mock>;
   let mockPlanPriceRepository: Record<string, jest.Mock>;
   let mockSubscriptionService: Record<string, jest.Mock>;
+  let mockPublisher: {
+    publish: jest.Mock;
+  };
 
   const createMockPlan = (overrides = {}): Plan => ({
     id: 'plan-001',
@@ -69,6 +73,10 @@ describe('PlanService', () => {
       countActiveSubscriptionsByPlan: jest.fn(),
     };
 
+    mockPublisher = {
+      publish: jest.fn(),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         PlanService,
@@ -84,6 +92,10 @@ describe('PlanService', () => {
           provide: SubscriptionService,
           useValue: mockSubscriptionService,
         },
+        {
+          provide: DomainEventPublisherService,
+          useValue: mockPublisher,
+        },
       ],
     }).compile();
 
@@ -94,21 +106,18 @@ describe('PlanService', () => {
 
   describe('FR-001: Create Plan', () => {
     it('should create a new plan with valid data', async () => {
-      // Arrange
       const createPlanDto = {
         name: 'Premium Plan',
         description: 'Premium features',
       };
       const mockPlan = createMockPlan(createPlanDto);
 
-      mockPlanRepository.findOne.mockResolvedValue(null); // No existing plan
+      mockPlanRepository.findOne.mockResolvedValue(null);
       mockPlanRepository.create.mockReturnValue(mockPlan);
       mockPlanRepository.save.mockResolvedValue(mockPlan);
 
-      // Act
       const result = await service.create(createPlanDto);
 
-      // Assert
       expect(result).toBeDefined();
       expect(result.id).toBe('plan-001');
       expect(result.name).toBe('Premium Plan');
@@ -117,13 +126,11 @@ describe('PlanService', () => {
     });
 
     it('should throw ConflictException if plan name already exists', async () => {
-      // Arrange
       const createPlanDto = { name: 'Existing Plan' };
       const existingPlan = createMockPlan({ name: 'Existing Plan' });
 
       mockPlanRepository.findOne.mockResolvedValue(existingPlan);
 
-      // Act & Assert
       await expect(service.create(createPlanDto)).rejects.toThrow(
         ConflictException,
       );
@@ -131,7 +138,6 @@ describe('PlanService', () => {
     });
 
     it('should persist plan with correct fields to repository', async () => {
-      // Arrange
       const createPlanDto = {
         name: 'New Plan',
         description: 'New description',
@@ -143,10 +149,8 @@ describe('PlanService', () => {
       mockPlanRepository.create.mockReturnValue(mockPlan);
       mockPlanRepository.save.mockResolvedValue(mockPlan);
 
-      // Act
       await service.create(createPlanDto);
 
-      // Assert
       expect(mockPlanRepository.save).toHaveBeenCalledWith(mockPlan);
       expect(mockPlanRepository.save).toHaveBeenCalledTimes(1);
     });
@@ -154,7 +158,6 @@ describe('PlanService', () => {
 
   describe('FR-002: Validate Pricing', () => {
     it('should reject plan with zero price', async () => {
-      // Arrange
       const planId = 'plan-001';
       const createPriceDto = {
         interval: BillingInterval.MONTH,
@@ -164,14 +167,12 @@ describe('PlanService', () => {
 
       mockPlanRepository.findOne.mockResolvedValue(mockPlan);
 
-      // Act & Assert
       await expect(service.createPrice(planId, createPriceDto)).rejects.toThrow(
         BadRequestException,
       );
     });
 
     it('should reject plan with negative price', async () => {
-      // Arrange
       const planId = 'plan-001';
       const createPriceDto = {
         interval: BillingInterval.MONTH,
@@ -181,14 +182,12 @@ describe('PlanService', () => {
 
       mockPlanRepository.findOne.mockResolvedValue(mockPlan);
 
-      // Act & Assert
       await expect(service.createPrice(planId, createPriceDto)).rejects.toThrow(
         BadRequestException,
       );
     });
 
     it('should accept plan with positive price', async () => {
-      // Arrange
       const planId = 'plan-001';
       const createPriceDto = {
         interval: BillingInterval.MONTH,
@@ -201,10 +200,8 @@ describe('PlanService', () => {
       mockPlanPriceRepository.create.mockReturnValue(mockPrice);
       mockPlanPriceRepository.save.mockResolvedValue(mockPrice);
 
-      // Act
       const result = await service.createPrice(planId, createPriceDto);
 
-      // Assert
       expect(result).toBeDefined();
       expect(result.amount).toBe(99.99);
       expect(mockPlanPriceRepository.save).toHaveBeenCalled();
@@ -213,7 +210,6 @@ describe('PlanService', () => {
 
   describe('FR-003: Validate Billing Interval', () => {
     it('should accept valid billing intervals (MONTH, YEAR)', async () => {
-      // Arrange
       const planId = 'plan-001';
       const mockPlan = createMockPlan();
 
@@ -221,13 +217,11 @@ describe('PlanService', () => {
       mockPlanPriceRepository.create.mockReturnValue(createMockPrice());
       mockPlanPriceRepository.save.mockResolvedValue(createMockPrice());
 
-      // Act - Test MONTH interval
       const resultMonth = await service.createPrice(planId, {
         interval: BillingInterval.MONTH,
         amount: 99.99,
       });
 
-      // Assert
       expect(resultMonth).toBeDefined();
       expect(mockPlanPriceRepository.save).toHaveBeenCalled();
 
@@ -240,20 +234,17 @@ describe('PlanService', () => {
         createMockPrice({ interval: BillingInterval.YEAR }),
       );
 
-      // Act - Test YEAR interval
       const resultYear = await service.createPrice(planId, {
         interval: BillingInterval.YEAR,
         amount: 999.99,
       });
 
-      // Assert
       expect(resultYear).toBeDefined();
     });
   });
 
   describe('FR-004: Update Plan', () => {
     it('should update plan name and description without affecting subscriptions', async () => {
-      // Arrange
       const planId = 'plan-001';
       const updatePlanDto = {
         name: 'Updated Plan',
@@ -265,10 +256,8 @@ describe('PlanService', () => {
       mockPlanRepository.findOne.mockResolvedValue(mockPlan);
       mockPlanRepository.save.mockResolvedValue(updatedPlan);
 
-      // Act
       const result = await service.update(planId, updatePlanDto);
 
-      // Assert
       expect(result.name).toBe('Updated Plan');
       expect(result.description).toBe('Updated description');
       expect(mockPlanRepository.save).toHaveBeenCalled();
@@ -278,7 +267,6 @@ describe('PlanService', () => {
     });
 
     it('should not call subscriptionService when updating metadata', async () => {
-      // Arrange
       const planId = 'plan-001';
       const updatePlanDto = { category: 'Enterprise' };
       const mockPlan = createMockPlan();
@@ -286,10 +274,8 @@ describe('PlanService', () => {
       mockPlanRepository.findOne.mockResolvedValue(mockPlan);
       mockPlanRepository.save.mockResolvedValue(mockPlan);
 
-      // Act
       await service.update(planId, updatePlanDto);
 
-      // Assert
       expect(
         mockSubscriptionService.countActiveSubscriptionsByPlan,
       ).not.toHaveBeenCalled();
@@ -298,7 +284,6 @@ describe('PlanService', () => {
 
   describe('FR-005: Soft Delete Plan', () => {
     it('should soft delete plan successfully when no active subscriptions', async () => {
-      // Arrange
       const planId = 'plan-001';
       const mockPlan = createMockPlan();
 
@@ -308,16 +293,13 @@ describe('PlanService', () => {
       );
       mockPlanRepository.softRemove.mockResolvedValue(mockPlan);
 
-      // Act
       const result = await service.remove(planId);
 
-      // Assert
       expect(mockPlanRepository.softRemove).toHaveBeenCalledWith(mockPlan);
       expect(result.message).toBe('Plan removed successfully');
     });
 
     it('should throw BadRequestException when plan has active subscriptions', async () => {
-      // Arrange
       const planId = 'plan-001';
       const mockPlan = createMockPlan();
 
@@ -326,13 +308,11 @@ describe('PlanService', () => {
         5,
       );
 
-      // Act & Assert
       await expect(service.remove(planId)).rejects.toThrow(BadRequestException);
       expect(mockPlanRepository.softRemove).not.toHaveBeenCalled();
     });
 
     it('should call subscriptionService to verify no active subscriptions before delete', async () => {
-      // Arrange
       const planId = 'plan-001';
       const mockPlan = createMockPlan();
 
@@ -342,10 +322,8 @@ describe('PlanService', () => {
       );
       mockPlanRepository.softRemove.mockResolvedValue(mockPlan);
 
-      // Act
       await service.remove(planId);
 
-      // Assert
       expect(
         mockSubscriptionService.countActiveSubscriptionsByPlan,
       ).toHaveBeenCalledWith(planId);
@@ -354,7 +332,6 @@ describe('PlanService', () => {
 
   describe('FR-006: Exclude Soft-Deleted Plans', () => {
     it('should return only active plans when calling findAll(activeOnly: true)', async () => {
-      // Arrange
       const activePlan = createMockPlan({ active: true });
       const deletedPlan = createMockPlan({
         name: 'Deleted Plan',
@@ -368,17 +345,14 @@ describe('PlanService', () => {
 
       mockPlanRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder);
 
-      // Act
       const result = await service.findAll(true);
 
-      // Assert
       expect(result).toHaveLength(1);
       expect(result[0].active).toBe(true);
       expect(mockQueryBuilder.where).toHaveBeenCalled();
     });
 
     it('should return all plans including soft-deleted when calling findAll(activeOnly: false)', async () => {
-      // Arrange
       const activePlan = createMockPlan({ active: true });
       const deletedPlan = createMockPlan({
         name: 'Deleted Plan',
@@ -392,10 +366,8 @@ describe('PlanService', () => {
 
       mockPlanRepository.createQueryBuilder.mockReturnValue(mockQueryBuilder);
 
-      // Act
       const result = await service.findAll(false);
 
-      // Assert
       expect(result).toHaveLength(2);
       expect(mockQueryBuilder.where).not.toHaveBeenCalledWith(
         expect.stringContaining('active'),
@@ -406,31 +378,25 @@ describe('PlanService', () => {
 
   describe('Edge Cases', () => {
     it('should return soft-deleted plan when queried directly by findOne', async () => {
-      // Arrange
       const planId = 'plan-001';
       const deletedPlan = createMockPlan({ deletedAt: new Date() });
 
       mockPlanRepository.findOne.mockResolvedValue(deletedPlan);
 
-      // Act
       const result = await service.findOne(planId);
 
-      // Assert
       expect(result).toBeDefined();
       expect(result.deletedAt).toBeDefined();
     });
 
     it('should throw NotFoundException when plan not found', async () => {
-      // Arrange
       const planId = 'nonexistent';
       mockPlanRepository.findOne.mockResolvedValue(null);
 
-      // Act & Assert
       await expect(service.findOne(planId)).rejects.toThrow(NotFoundException);
     });
 
     it('should retrieve all price tiers for plan with multiple prices', async () => {
-      // Arrange
       const planId = 'plan-001';
       const prices = [
         createMockPrice({ interval: BillingInterval.MONTH, amount: 99.99 }),
@@ -448,10 +414,8 @@ describe('PlanService', () => {
 
       mockPlanPriceRepository.find.mockResolvedValue(prices);
 
-      // Act
       const result = await service.findPricesByPlan(planId);
 
-      // Assert
       expect(result).toHaveLength(3);
       expect(result[0].interval).toBe(BillingInterval.MONTH);
       expect(result[1].interval).toBe(BillingInterval.YEAR);
@@ -459,7 +423,6 @@ describe('PlanService', () => {
     });
 
     it('should allow adding new prices to plan with active subscriptions', async () => {
-      // Arrange
       const planId = 'plan-001';
       const createPriceDto = {
         interval: BillingInterval.YEAR,
@@ -475,24 +438,19 @@ describe('PlanService', () => {
       mockPlanPriceRepository.create.mockReturnValue(newPrice);
       mockPlanPriceRepository.save.mockResolvedValue(newPrice);
 
-      // Act
       const result = await service.createPrice(planId, createPriceDto);
 
-      // Assert
       expect(result).toBeDefined();
       expect(result.amount).toBe(1299.99);
       expect(mockPlanPriceRepository.save).toHaveBeenCalled();
     });
 
     it('should validate pricing on creation by rejecting amounts at boundary', async () => {
-      // Arrange
       const planId = 'plan-001';
       const mockPlan = createMockPlan();
 
       mockPlanRepository.findOne.mockResolvedValue(mockPlan);
 
-      // Act & Assert - Test with 0.01 (minimum positive)
-      // This should pass if amount > 0
       const validPriceDto = {
         interval: BillingInterval.MONTH,
         amount: 0.01,
@@ -509,16 +467,13 @@ describe('PlanService', () => {
 
   describe('Additional Coverage', () => {
     it('should find price by ID', async () => {
-      // Arrange
       const priceId = 'price-001';
       const mockPrice = createMockPrice();
 
       mockPlanPriceRepository.findOne.mockResolvedValue(mockPrice);
 
-      // Act
       const result = await service.findPriceById(priceId);
 
-      // Assert
       expect(result).toBeDefined();
       expect(result.id).toBe('price-001');
       expect(mockPlanPriceRepository.findOne).toHaveBeenCalledWith({
@@ -528,18 +483,15 @@ describe('PlanService', () => {
     });
 
     it('should throw NotFoundException when price not found', async () => {
-      // Arrange
       const priceId = 'nonexistent';
       mockPlanPriceRepository.findOne.mockResolvedValue(null);
 
-      // Act & Assert
       await expect(service.findPriceById(priceId)).rejects.toThrow(
         NotFoundException,
       );
     });
 
     it('should update price with new values', async () => {
-      // Arrange
       const priceId = 'price-001';
       const updatePriceDto = { amount: 149.99 };
       const mockPrice = createMockPrice();
@@ -548,39 +500,32 @@ describe('PlanService', () => {
       mockPlanPriceRepository.findOne.mockResolvedValue(mockPrice);
       mockPlanPriceRepository.save.mockResolvedValue(updatedPrice);
 
-      // Act
       const result = await service.updatePrice(priceId, updatePriceDto);
 
-      // Assert
       expect(result.amount).toBe(149.99);
       expect(mockPlanPriceRepository.save).toHaveBeenCalled();
     });
 
     it('should throw NotFoundException when updating non-existent price', async () => {
-      // Arrange
       const priceId = 'nonexistent';
       const updatePriceDto = { amount: 99.99 };
 
       mockPlanPriceRepository.findOne.mockResolvedValue(null);
 
-      // Act & Assert
       await expect(
         service.updatePrice(priceId, updatePriceDto),
       ).rejects.toThrow(NotFoundException);
     });
 
     it('should remove price successfully', async () => {
-      // Arrange
       const priceId = 'price-001';
       const mockPrice = createMockPrice();
 
       mockPlanPriceRepository.findOne.mockResolvedValue(mockPrice);
       mockPlanPriceRepository.softRemove.mockResolvedValue(mockPrice);
 
-      // Act
       const result = await service.removePrice(priceId);
 
-      // Assert
       expect(result.message).toBe('Price removed successfully');
       expect(mockPlanPriceRepository.softRemove).toHaveBeenCalledWith(
         mockPrice,
@@ -588,11 +533,9 @@ describe('PlanService', () => {
     });
 
     it('should throw NotFoundException when removing non-existent price', async () => {
-      // Arrange
       const priceId = 'nonexistent';
       mockPlanPriceRepository.findOne.mockResolvedValue(null);
 
-      // Act & Assert
       await expect(service.removePrice(priceId)).rejects.toThrow(
         NotFoundException,
       );

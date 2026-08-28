@@ -11,12 +11,17 @@ import { PlanPrice } from '../plan/entities/plan-price.entity';
 import { CreateSubscriptionDto } from './dto/create-subscription.dto';
 import { Role } from '../user/enum/role.enum';
 import { BillingInterval } from '../plan/enum/billingInterval.enum';
+import { SubscriptionStatus } from './enum/subscription-status.enum';
+import { DomainEventPublisherService } from '../messaging/publishers/domain-event.publisher';
 
 describe('SubscriptionService', () => {
   let service: SubscriptionService;
   let mockSubscriptionRepository: Record<string, jest.Mock>;
   let mockUserService: Record<string, jest.Mock>;
   let mockPlanService: Record<string, jest.Mock>;
+  let mockPublisher: {
+    publish: jest.Mock;
+  };
 
   const createMockUser = (overrides = {}): User => ({
     id: 'user-001',
@@ -60,24 +65,25 @@ describe('SubscriptionService', () => {
     ...overrides,
   });
 
-  const createMockSubscription = (overrides = {}): Subscription => {
+  const createMockSubscription = (
+    overrides: Partial<Subscription> = {},
+  ): Subscription => {
     const now = new Date();
-    const expiresAt = new Date();
-    expiresAt.setMonth(now.getMonth() + 1);
 
     return {
       id: 'sub-001',
       user: createMockUser(),
       plan: createMockPlan(),
-      price: undefined,
-      active: true,
-      startDate: now,
-      canceledAt: null,
-      expiresAt,
+      price: createMockPrice(),
+      status: SubscriptionStatus.PENDING_PAYMENT,
+      startDate: undefined,
+      canceledAt: undefined,
+      expiresAt: undefined,
+      paymentDueAt: new Date(now.getTime() + 24 * 60 * 60 * 1000),
       createdAt: now,
       updatedAt: now,
       ...overrides,
-    } as any;
+    };
   };
 
   beforeEach(async () => {
@@ -98,6 +104,10 @@ describe('SubscriptionService', () => {
       findPriceById: jest.fn(),
     };
 
+    mockPublisher = {
+      publish: jest.fn(),
+    };
+
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         SubscriptionService,
@@ -113,6 +123,10 @@ describe('SubscriptionService', () => {
           provide: PlanService,
           useValue: mockPlanService,
         },
+        {
+          provide: DomainEventPublisherService,
+          useValue: mockPublisher,
+        },
       ],
     }).compile();
 
@@ -121,702 +135,653 @@ describe('SubscriptionService', () => {
     jest.clearAllMocks();
   });
 
-  describe('FR-007: Create Subscription', () => {
-    it('should create subscription with valid user and plan', async () => {
-      // Arrange
-      const createSubscriptionDto: CreateSubscriptionDto = {
-        userId: 'user-001',
-        planId: 'plan-001',
-      };
-      const mockUser = createMockUser();
-      const mockPlan = createMockPlan();
-      const mockSubscription = createMockSubscription({
-        user: mockUser,
-        plan: mockPlan,
-      });
-
-      mockUserService.findOne.mockResolvedValue(mockUser);
-      mockPlanService.findOne.mockResolvedValue(mockPlan);
-      mockSubscriptionRepository.findOne.mockResolvedValue(null);
-      mockSubscriptionRepository.create.mockReturnValue(mockSubscription);
-      mockSubscriptionRepository.save.mockResolvedValue(mockSubscription);
-
-      // Act
-      const result = await service.create(createSubscriptionDto);
-
-      // Assert
-      expect(result).toBeDefined();
-      expect(result.id).toBe('sub-001');
-      expect(result.active).toBe(true);
-      expect(mockSubscriptionRepository.create).toHaveBeenCalled();
-      expect(mockSubscriptionRepository.save).toHaveBeenCalled();
-    });
-
-    it('should throw NotFoundException if user not found', async () => {
-      // Arrange
-      const createSubscriptionDto: CreateSubscriptionDto = {
-        userId: 'invalid-user',
-        planId: 'plan-001',
-      };
-
-      mockUserService.findOne.mockResolvedValue(null);
-
-      // Act & Assert
-      await expect(service.create(createSubscriptionDto)).rejects.toThrow(
-        NotFoundException,
-      );
-      expect(mockSubscriptionRepository.create).not.toHaveBeenCalled();
-    });
-
-    it('should throw NotFoundException if plan not found', async () => {
-      // Arrange
-      const createSubscriptionDto: CreateSubscriptionDto = {
-        userId: 'user-001',
-        planId: 'invalid-plan',
-      };
-      const mockUser = createMockUser();
-
-      mockUserService.findOne.mockResolvedValue(mockUser);
-      mockPlanService.findOne.mockResolvedValue(null);
-
-      // Act & Assert
-      await expect(service.create(createSubscriptionDto)).rejects.toThrow(
-        NotFoundException,
-      );
-      expect(mockSubscriptionRepository.create).not.toHaveBeenCalled();
-    });
-
-    it('should set start date and expiration correctly', async () => {
-      // Arrange
-      const createSubscriptionDto: CreateSubscriptionDto = {
-        userId: 'user-001',
-        planId: 'plan-001',
-      };
-      const mockUser = createMockUser();
-      const mockPlan = createMockPlan();
-      const mockSubscription = createMockSubscription({
-        user: mockUser,
-        plan: mockPlan,
-      });
-
-      mockUserService.findOne.mockResolvedValue(mockUser);
-      mockPlanService.findOne.mockResolvedValue(mockPlan);
-      mockSubscriptionRepository.findOne.mockResolvedValue(null);
-      mockSubscriptionRepository.create.mockReturnValue(mockSubscription);
-      mockSubscriptionRepository.save.mockResolvedValue(mockSubscription);
-
-      // Act
-      const result = await service.create(createSubscriptionDto);
-
-      // Assert
-      expect(result.startDate).toBeDefined();
-      expect(result.expiresAt).toBeDefined();
-      expect(result.expiresAt).toBeInstanceOf(Date);
-      expect(result.expiresAt?.getTime()).toBeGreaterThan(
-        result.startDate?.getTime() || 0,
-      );
-    });
-
-    it('should link plan price if provided', async () => {
-      // Arrange
-      const createSubscriptionDto: CreateSubscriptionDto = {
+  describe('create', () => {
+    it('should create a subscription with PENDING_PAYMENT status', async () => {
+      const dto: CreateSubscriptionDto = {
         userId: 'user-001',
         planId: 'plan-001',
         planPriceId: 'price-001',
       };
-      const mockUser = createMockUser();
-      const mockPlan = createMockPlan();
-      const mockPrice = createMockPrice({ plan: mockPlan });
-      const mockSubscription = createMockSubscription({
-        user: mockUser,
-        plan: mockPlan,
-        price: mockPrice,
+
+      const user = createMockUser();
+      const plan = createMockPlan();
+      const price = createMockPrice({ plan });
+
+      const subscription = createMockSubscription({
+        user,
+        plan,
+        price,
+        status: SubscriptionStatus.PENDING_PAYMENT,
       });
 
-      mockUserService.findOne.mockResolvedValue(mockUser);
-      mockPlanService.findOne.mockResolvedValue(mockPlan);
-      mockPlanService.findPriceById.mockResolvedValue(mockPrice);
+      mockUserService.findOne.mockResolvedValue(user);
+      mockPlanService.findOne.mockResolvedValue(plan);
+      mockPlanService.findPriceById.mockResolvedValue(price);
       mockSubscriptionRepository.findOne.mockResolvedValue(null);
-      mockSubscriptionRepository.create.mockReturnValue(mockSubscription);
-      mockSubscriptionRepository.save.mockResolvedValue(mockSubscription);
+      mockSubscriptionRepository.create.mockReturnValue(subscription);
+      mockSubscriptionRepository.save.mockResolvedValue(subscription);
 
-      // Act
-      const result = await service.create(createSubscriptionDto);
+      const result = await service.create(dto);
 
-      // Assert
-      expect(mockPlanService.findPriceById).toHaveBeenCalledWith('price-001');
-      expect(result.price).toBeDefined();
-      expect(result.price?.id).toBe('price-001');
+      expect(result).toBeDefined();
+      expect(result.status).toBe(SubscriptionStatus.PENDING_PAYMENT);
+      expect(result.paymentDueAt).toBeInstanceOf(Date);
+
+      expect(mockSubscriptionRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          user,
+          plan,
+          price,
+          status: SubscriptionStatus.PENDING_PAYMENT,
+          paymentDueAt: expect.any(Date),
+        }),
+      );
+
+      expect(mockSubscriptionRepository.save).toHaveBeenCalledWith(
+        subscription,
+      );
+
+      expect(mockPublisher.publish).toHaveBeenCalledTimes(1);
     });
 
-    it('should throw NotFoundException if plan price not found', async () => {
-      // Arrange
-      const createSubscriptionDto: CreateSubscriptionDto = {
+    it('should throw NotFoundException if user is not found', async () => {
+      const dto: CreateSubscriptionDto = {
+        userId: 'invalid-user',
+        planId: 'plan-001',
+        planPriceId: 'price-001',
+      };
+
+      mockUserService.findOne.mockResolvedValue(null);
+
+      await expect(service.create(dto)).rejects.toThrow(NotFoundException);
+
+      expect(mockSubscriptionRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('should throw NotFoundException if plan is not found', async () => {
+      const dto: CreateSubscriptionDto = {
+        userId: 'user-001',
+        planId: 'invalid-plan',
+        planPriceId: 'price-001',
+      };
+
+      mockUserService.findOne.mockResolvedValue(createMockUser());
+      mockPlanService.findOne.mockResolvedValue(null);
+
+      await expect(service.create(dto)).rejects.toThrow(NotFoundException);
+
+      expect(mockSubscriptionRepository.create).not.toHaveBeenCalled();
+    });
+
+    it('should throw NotFoundException if plan price is not found', async () => {
+      const dto: CreateSubscriptionDto = {
         userId: 'user-001',
         planId: 'plan-001',
         planPriceId: 'invalid-price',
       };
-      const mockUser = createMockUser();
-      const mockPlan = createMockPlan();
 
-      mockUserService.findOne.mockResolvedValue(mockUser);
-      mockPlanService.findOne.mockResolvedValue(mockPlan);
+      mockUserService.findOne.mockResolvedValue(createMockUser());
+      mockPlanService.findOne.mockResolvedValue(createMockPlan());
       mockPlanService.findPriceById.mockResolvedValue(null);
 
-      // Act & Assert
-      await expect(service.create(createSubscriptionDto)).rejects.toThrow(
-        NotFoundException,
-      );
+      await expect(service.create(dto)).rejects.toThrow(NotFoundException);
     });
 
     it('should throw BadRequestException if price does not belong to plan', async () => {
-      // Arrange
-      const createSubscriptionDto: CreateSubscriptionDto = {
+      const dto: CreateSubscriptionDto = {
         userId: 'user-001',
         planId: 'plan-001',
-        planPriceId: 'price-wrong',
+        planPriceId: 'price-001',
       };
-      const mockUser = createMockUser();
-      const mockPlan = createMockPlan();
-      const differentPlan = createMockPlan({ id: 'plan-999' });
-      const mockPrice = createMockPrice({
-        id: 'price-wrong',
+
+      const plan = createMockPlan();
+      const differentPlan = createMockPlan({
+        id: 'plan-999',
+      });
+
+      const price = createMockPrice({
         plan: differentPlan,
       });
 
-      mockUserService.findOne.mockResolvedValue(mockUser);
-      mockPlanService.findOne.mockResolvedValue(mockPlan);
-      mockPlanService.findPriceById.mockResolvedValue(mockPrice);
+      mockUserService.findOne.mockResolvedValue(createMockUser());
+      mockPlanService.findOne.mockResolvedValue(plan);
+      mockPlanService.findPriceById.mockResolvedValue(price);
 
-      // Act & Assert
-      await expect(service.create(createSubscriptionDto)).rejects.toThrow(
-        BadRequestException,
-      );
+      await expect(service.create(dto)).rejects.toThrow(BadRequestException);
     });
-  });
 
-  describe('FR-008/FR-009: Duplicate Prevention & Allow After Cancellation', () => {
-    it('should reject second active subscription for same user', async () => {
-      // Arrange
-      const createSubscriptionDto: CreateSubscriptionDto = {
+    it('should reject a user with an active subscription', async () => {
+      const dto: CreateSubscriptionDto = {
         userId: 'user-001',
         planId: 'plan-001',
+        planPriceId: 'price-001',
       };
-      const mockUser = createMockUser();
-      const mockPlan = createMockPlan();
-      const existingActiveSubscription = createMockSubscription({
-        user: mockUser,
-        plan: mockPlan,
-        active: true,
+
+      const user = createMockUser();
+      const plan = createMockPlan();
+      const price = createMockPrice({ plan });
+
+      const activeSubscription = createMockSubscription({
+        status: SubscriptionStatus.ACTIVE,
       });
 
-      mockUserService.findOne.mockResolvedValue(mockUser);
-      mockPlanService.findOne.mockResolvedValue(mockPlan);
-      mockSubscriptionRepository.findOne.mockResolvedValue(
-        existingActiveSubscription,
-      );
+      mockUserService.findOne.mockResolvedValue(user);
+      mockPlanService.findOne.mockResolvedValue(plan);
+      mockPlanService.findPriceById.mockResolvedValue(price);
+      mockSubscriptionRepository.findOne.mockResolvedValue(activeSubscription);
 
-      // Act & Assert
-      await expect(service.create(createSubscriptionDto)).rejects.toThrow(
-        BadRequestException,
-      );
-      await expect(service.create(createSubscriptionDto)).rejects.toThrow(
-        'already has an active subscription',
-      );
-    });
+      await expect(service.create(dto)).rejects.toThrow(BadRequestException);
 
-    it('should verify duplicate check queries correctly', async () => {
-      // Arrange
-      const createSubscriptionDto: CreateSubscriptionDto = {
-        userId: 'user-001',
-        planId: 'plan-001',
-      };
-      const mockUser = createMockUser();
-      const mockPlan = createMockPlan();
-
-      mockUserService.findOne.mockResolvedValue(mockUser);
-      mockPlanService.findOne.mockResolvedValue(mockPlan);
-      mockSubscriptionRepository.findOne.mockResolvedValue(null);
-      mockSubscriptionRepository.create.mockReturnValue(
-        createMockSubscription({ user: mockUser, plan: mockPlan }),
-      );
-      mockSubscriptionRepository.save.mockResolvedValue(
-        createMockSubscription({ user: mockUser, plan: mockPlan }),
-      );
-
-      // Act
-      await service.create(createSubscriptionDto);
-
-      // Assert
       expect(mockSubscriptionRepository.findOne).toHaveBeenCalledWith({
-        where: { user: { id: 'user-001' }, active: true },
+        where: {
+          user: { id: 'user-001' },
+          status: SubscriptionStatus.ACTIVE,
+        },
       });
     });
 
-    it('should allow new subscription if previous one is cancelled', async () => {
-      // Arrange
-      const createSubscriptionDto: CreateSubscriptionDto = {
+    it('should allow a new subscription after a previous subscription was cancelled', async () => {
+      const dto: CreateSubscriptionDto = {
         userId: 'user-001',
         planId: 'plan-001',
+        planPriceId: 'price-001',
       };
-      const mockUser = createMockUser();
-      const mockPlan = createMockPlan();
-      const cancelledSubscription = createMockSubscription({
-        user: mockUser,
-        plan: mockPlan,
-        active: false,
-        canceledAt: new Date(),
+
+      const user = createMockUser();
+      const plan = createMockPlan();
+      const price = createMockPrice({ plan });
+
+      const subscription = createMockSubscription({
+        user,
+        plan,
+        price,
+        status: SubscriptionStatus.PENDING_PAYMENT,
       });
 
-      mockUserService.findOne.mockResolvedValue(mockUser);
-      mockPlanService.findOne.mockResolvedValue(mockPlan);
+      mockUserService.findOne.mockResolvedValue(user);
+      mockPlanService.findOne.mockResolvedValue(plan);
+      mockPlanService.findPriceById.mockResolvedValue(price);
+
       mockSubscriptionRepository.findOne.mockResolvedValue(null);
-      mockSubscriptionRepository.create.mockReturnValue(
-        createMockSubscription({ user: mockUser, plan: mockPlan }),
-      );
-      mockSubscriptionRepository.save.mockResolvedValue(
-        createMockSubscription({ user: mockUser, plan: mockPlan }),
-      );
+      mockSubscriptionRepository.create.mockReturnValue(subscription);
+      mockSubscriptionRepository.save.mockResolvedValue(subscription);
 
-      // Act
-      const result = await service.create(createSubscriptionDto);
+      const result = await service.create(dto);
 
-      // Assert
-      expect(result).toBeDefined();
-      expect(result.active).toBe(true);
-      expect(mockSubscriptionRepository.save).toHaveBeenCalled();
-    });
-
-    it('should distinguish between cancelled and active subscriptions', async () => {
-      // Arrange
-      const createSubscriptionDto: CreateSubscriptionDto = {
-        userId: 'user-001',
-        planId: 'plan-001',
-      };
-      const mockUser = createMockUser();
-      const mockPlan = createMockPlan();
-
-      mockUserService.findOne.mockResolvedValue(mockUser);
-      mockPlanService.findOne.mockResolvedValue(mockPlan);
-      mockSubscriptionRepository.findOne.mockResolvedValue(null);
-      mockSubscriptionRepository.create.mockReturnValue(
-        createMockSubscription({ user: mockUser, plan: mockPlan }),
-      );
-      mockSubscriptionRepository.save.mockResolvedValue(
-        createMockSubscription({ user: mockUser, plan: mockPlan }),
-      );
-
-      // Act
-      await service.create(createSubscriptionDto);
-
-      // Assert
-      const callArgs = mockSubscriptionRepository.findOne.mock.calls[0][0];
-      expect(callArgs.where.active).toBe(true);
+      expect(result.status).toBe(SubscriptionStatus.PENDING_PAYMENT);
     });
   });
 
-  describe('FR-010: Cancel Subscription', () => {
-    it('should cancel active subscription', async () => {
-      // Arrange
-      const subscriptionId = 'sub-001';
+  describe('confirmPayment', () => {
+    it('should activate a subscription after payment confirmation', async () => {
       const mockSubscription = createMockSubscription({
-        id: subscriptionId,
-        active: true,
-        canceledAt: null,
+        status: SubscriptionStatus.PENDING_PAYMENT,
+        paymentDueAt: new Date(),
+        price: createMockPrice({
+          interval: BillingInterval.MONTH,
+        }),
       });
-      const cancelledSubscription = { ...mockSubscription, active: false };
 
       mockSubscriptionRepository.findOne.mockResolvedValue(mockSubscription);
-      mockSubscriptionRepository.save.mockResolvedValue(cancelledSubscription);
+      mockSubscriptionRepository.save.mockImplementation(
+        (entity: Subscription) => entity,
+      );
 
-      // Act
-      const result = await service.cancel(subscriptionId);
+      const result = await service.confirmPayment(mockSubscription.id);
 
-      // Assert
-      expect(result.active).toBe(false);
-      expect(result.canceledAt).toBeDefined();
-      expect(mockSubscriptionRepository.save).toHaveBeenCalled();
+      expect(result.status).toBe(SubscriptionStatus.ACTIVE);
+      expect(result.paymentDueAt).toBeNull();
+      expect(result.startDate).toBeInstanceOf(Date);
+      expect(result.expiresAt).toBeInstanceOf(Date);
+
+      expect(result.expiresAt!.getTime()).toBeGreaterThan(
+        result.startDate!.getTime(),
+      );
+
+      expect(mockPublisher.publish).toHaveBeenCalledTimes(1);
     });
 
-    it('should throw NotFoundException if subscription not found', async () => {
-      // Arrange
-      const subscriptionId = 'invalid-sub';
+    it('should calculate one month expiration for monthly plans', async () => {
+      const subscription = createMockSubscription({
+        status: SubscriptionStatus.PENDING_PAYMENT,
+        price: createMockPrice({
+          interval: BillingInterval.MONTH,
+        }),
+      });
 
+      mockSubscriptionRepository.findOne.mockResolvedValue(subscription);
+      mockSubscriptionRepository.save.mockImplementation(
+        (entity: Subscription) => entity,
+      );
+
+      const result = await service.confirmPayment(subscription.id);
+
+      const expectedMonth =
+        result.startDate!.getMonth() === 11
+          ? 0
+          : result.startDate!.getMonth() + 1;
+
+      expect(result.expiresAt!.getMonth()).toBe(expectedMonth);
+    });
+
+    it('should calculate one year expiration for yearly plans', async () => {
+      const subscription = createMockSubscription({
+        status: SubscriptionStatus.PENDING_PAYMENT,
+        price: createMockPrice({
+          interval: BillingInterval.YEAR,
+        }),
+      });
+
+      mockSubscriptionRepository.findOne.mockResolvedValue(subscription);
+      mockSubscriptionRepository.save.mockImplementation(
+        (entity: Subscription) => entity,
+      );
+
+      const result = await service.confirmPayment(subscription.id);
+
+      expect(result.expiresAt!.getFullYear()).toBe(
+        result.startDate!.getFullYear() + 1,
+      );
+    });
+
+    it('should throw NotFoundException if subscription does not exist', async () => {
       mockSubscriptionRepository.findOne.mockResolvedValue(null);
 
-      // Act & Assert
-      await expect(service.cancel(subscriptionId)).rejects.toThrow(
+      await expect(service.confirmPayment('invalid-sub')).rejects.toThrow(
         NotFoundException,
       );
     });
 
-    it('should throw BadRequestException if subscription already inactive', async () => {
-      // Arrange
-      const subscriptionId = 'sub-001';
+    it('should reject confirmation when subscription is not pending payment', async () => {
+      const subscription = createMockSubscription({
+        status: SubscriptionStatus.ACTIVE,
+      });
+
+      mockSubscriptionRepository.findOne.mockResolvedValue(subscription);
+
+      await expect(service.confirmPayment(subscription.id)).rejects.toThrow(
+        BadRequestException,
+      );
+
+      expect(mockSubscriptionRepository.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('cancel', () => {
+    it('should cancel active subscription', async () => {
       const mockSubscription = createMockSubscription({
-        id: subscriptionId,
-        active: false,
-        canceledAt: new Date(),
+        status: SubscriptionStatus.ACTIVE,
+        canceledAt: undefined,
       });
 
       mockSubscriptionRepository.findOne.mockResolvedValue(mockSubscription);
+      mockSubscriptionRepository.save.mockImplementation(
+        (entity: Subscription) => entity,
+      );
 
-      // Act & Assert
-      await expect(service.cancel(subscriptionId)).rejects.toThrow(
+      const result = await service.cancel(mockSubscription.id);
+
+      expect(result.status).toBe(SubscriptionStatus.CANCELLED);
+      expect(result.canceledAt).toBeDefined();
+      expect(mockSubscriptionRepository.save).toHaveBeenCalledTimes(1);
+    });
+
+    it('should reject cancellation of an already cancelled subscription', async () => {
+      const subscription = createMockSubscription({
+        status: SubscriptionStatus.CANCELLED,
+        canceledAt: new Date(),
+      });
+
+      mockSubscriptionRepository.findOne.mockResolvedValue(subscription);
+
+      await expect(service.cancel(subscription.id)).rejects.toThrow(
+        BadRequestException,
+      );
+
+      expect(mockSubscriptionRepository.save).not.toHaveBeenCalled();
+    });
+
+    it('should reject cancellation of an expired subscription', async () => {
+      const subscription = createMockSubscription({
+        status: SubscriptionStatus.EXPIRED,
+      });
+
+      mockSubscriptionRepository.findOne.mockResolvedValue(subscription);
+
+      await expect(service.cancel(subscription.id)).rejects.toThrow(
         BadRequestException,
       );
     });
 
-    it('should exclude cancelled subscription from active queries', async () => {
-      // Arrange
-      const subscriptionId = 'sub-001';
-      const mockSubscription = createMockSubscription({
-        id: subscriptionId,
-        active: true,
-      });
-      const cancelledSubscription = {
-        ...mockSubscription,
-        active: false,
-        canceledAt: new Date(),
-      };
-
-      mockSubscriptionRepository.findOne.mockResolvedValue(mockSubscription);
-      mockSubscriptionRepository.save.mockResolvedValue(cancelledSubscription);
-
-      // Act
-      const result = await service.cancel(subscriptionId);
-
-      // Assert
-      expect(result.active).toBe(false);
-      expect(result.canceledAt).toBeInstanceOf(Date);
-    });
-  });
-
-  describe('FR-011: Calculate Expiration Dates', () => {
-    it('should calculate next billing date for monthly plan', async () => {
-      // Arrange
-      const createSubscriptionDto: CreateSubscriptionDto = {
-        userId: 'user-001',
-        planId: 'plan-001',
-      };
-      const mockUser = createMockUser();
-      const mockPlan = createMockPlan();
-      const now = new Date();
-      const expiresAt = new Date();
-      expiresAt.setMonth(now.getMonth() + 1);
-
-      const mockSubscription = createMockSubscription({
-        user: mockUser,
-        plan: mockPlan,
-        startDate: now,
-        expiresAt,
-      });
-
-      mockUserService.findOne.mockResolvedValue(mockUser);
-      mockPlanService.findOne.mockResolvedValue(mockPlan);
+    it('should throw NotFoundException if subscription does not exist', async () => {
       mockSubscriptionRepository.findOne.mockResolvedValue(null);
-      mockSubscriptionRepository.create.mockReturnValue(mockSubscription);
-      mockSubscriptionRepository.save.mockResolvedValue(mockSubscription);
 
-      // Act
-      const result = await service.create(createSubscriptionDto);
-
-      // Assert
-      expect(result.expiresAt?.getMonth()).toBe((now.getMonth() + 1) % 12);
-    });
-
-    it('should calculate expiration date correctly on date boundaries', async () => {
-      // Arrange
-      const createSubscriptionDto: CreateSubscriptionDto = {
-        userId: 'user-001',
-        planId: 'plan-001',
-      };
-      const mockUser = createMockUser();
-      const mockPlan = createMockPlan();
-      const startDate = new Date(2024, 0, 31);
-      const expiresAt = new Date(startDate);
-      expiresAt.setMonth(startDate.getMonth() + 1);
-
-      const mockSubscription = createMockSubscription({
-        user: mockUser,
-        plan: mockPlan,
-        startDate,
-        expiresAt,
-      });
-
-      mockUserService.findOne.mockResolvedValue(mockUser);
-      mockPlanService.findOne.mockResolvedValue(mockPlan);
-      mockSubscriptionRepository.findOne.mockResolvedValue(null);
-      mockSubscriptionRepository.create.mockReturnValue(mockSubscription);
-      mockSubscriptionRepository.save.mockResolvedValue(mockSubscription);
-
-      // Act
-      const result = await service.create(createSubscriptionDto);
-
-      // Assert
-      expect(result.expiresAt).toBeInstanceOf(Date);
-      expect(result.expiresAt?.getTime()).toBeGreaterThan(
-        result.startDate?.getTime() || 0,
+      await expect(service.cancel('invalid-sub')).rejects.toThrow(
+        NotFoundException,
       );
     });
   });
 
-  describe('FR-012: Validate Expiration Dates', () => {
-    it('should validate date logic during creation', async () => {
-      // Arrange
-      const createSubscriptionDto: CreateSubscriptionDto = {
-        userId: 'user-001',
-        planId: 'plan-001',
-      };
-      const mockUser = createMockUser();
-      const mockPlan = createMockPlan();
-      const now = new Date();
-      const expiresAt = new Date();
-      expiresAt.setMonth(now.getMonth() + 1);
-
-      const mockSubscription = createMockSubscription({
-        user: mockUser,
-        plan: mockPlan,
-        startDate: now,
-        expiresAt,
+  describe('expirePendingPayment', () => {
+    it('should expire a pending payment subscription', async () => {
+      const subscription = createMockSubscription({
+        status: SubscriptionStatus.PENDING_PAYMENT,
+        paymentDueAt: new Date(Date.now() - 60_000),
       });
 
-      mockUserService.findOne.mockResolvedValue(mockUser);
-      mockPlanService.findOne.mockResolvedValue(mockPlan);
-      mockSubscriptionRepository.findOne.mockResolvedValue(null);
-      mockSubscriptionRepository.create.mockReturnValue(mockSubscription);
-      mockSubscriptionRepository.save.mockResolvedValue(mockSubscription);
-
-      // Act
-      const result = await service.create(createSubscriptionDto);
-
-      // Assert
-      expect(result.expiresAt).toBeInstanceOf(Date);
-      expect(result.expiresAt?.getTime()).toBeGreaterThan(
-        result.startDate?.getTime() || 0,
+      mockSubscriptionRepository.findOne.mockResolvedValue(subscription);
+      mockSubscriptionRepository.save.mockImplementation(
+        (entity: Subscription) => entity,
       );
+
+      const result = await service.expirePendingPayment(subscription.id);
+
+      expect(result.status).toBe(SubscriptionStatus.EXPIRED);
+      expect(result.paymentDueAt).toBeNull();
+
+      expect(mockPublisher.publish).toHaveBeenCalledTimes(1);
+    });
+
+    it('should reject expiration if subscription is not pending payment', async () => {
+      const subscription = createMockSubscription({
+        status: SubscriptionStatus.ACTIVE,
+      });
+
+      mockSubscriptionRepository.findOne.mockResolvedValue(subscription);
+
+      await expect(
+        service.expirePendingPayment(subscription.id),
+      ).rejects.toThrow(BadRequestException);
+
+      expect(mockSubscriptionRepository.save).not.toHaveBeenCalled();
     });
   });
 
-  describe('FR-013: Preserve Historical Records', () => {
-    it('should keep subscription record after cancellation', async () => {
-      // Arrange
-      const subscriptionId = 'sub-001';
-      const mockSubscription = createMockSubscription({
-        id: subscriptionId,
-        active: true,
-      });
-      const cancelledSubscription = {
-        ...mockSubscription,
-        active: false,
-        canceledAt: new Date(),
-      };
-
-      mockSubscriptionRepository.findOne.mockResolvedValue(mockSubscription);
-      mockSubscriptionRepository.save.mockResolvedValue(cancelledSubscription);
-
-      // Act
-      const result = await service.cancel(subscriptionId);
-
-      // Assert
-      expect(mockSubscriptionRepository.save).toHaveBeenCalled();
-      expect(result.id).toBe(subscriptionId);
-      expect(result).toBeDefined();
-    });
-
-    it('should maintain audit trail with timestamps', async () => {
-      // Arrange
-      const subscriptionId = 'sub-001';
-      const now = new Date();
-      const mockSubscription = createMockSubscription({
-        id: subscriptionId,
-        active: true,
-        startDate: now,
-        createdAt: now,
-        updatedAt: now,
-      });
-      const cancelledSubscription = {
-        ...mockSubscription,
-        active: false,
-        canceledAt: new Date(),
-      };
-
-      mockSubscriptionRepository.findOne.mockResolvedValue(mockSubscription);
-      mockSubscriptionRepository.save.mockResolvedValue(cancelledSubscription);
-
-      // Act
-      const result = await service.cancel(subscriptionId);
-
-      // Assert
-      expect(result.startDate).toBeInstanceOf(Date);
-      expect(result.createdAt).toBeInstanceOf(Date);
-      expect(result.canceledAt).toBeInstanceOf(Date);
-      expect(result.startDate).toBeDefined();
-      expect(result.createdAt).toBeDefined();
-      expect(result.canceledAt).toBeDefined();
-    });
-  });
-
-  describe('FR-014: Retrieve Complete Subscription History', () => {
-    it('should retrieve all subscriptions for user', async () => {
-      // Arrange
-      const userId = 'user-001';
-      const mockUser = createMockUser({ id: userId });
-      const mockSubscriptions = [
-        createMockSubscription({ user: mockUser, active: true }),
+  describe('findOverduePendingSubscriptions', () => {
+    it('should find pending subscriptions whose payment window has expired', async () => {
+      const subscriptions = [
         createMockSubscription({
-          user: mockUser,
-          active: false,
-          canceledAt: new Date(),
+          status: SubscriptionStatus.PENDING_PAYMENT,
+          paymentDueAt: new Date(Date.now() - 60_000),
         }),
       ];
 
-      mockSubscriptionRepository.find.mockResolvedValue(mockSubscriptions);
+      mockSubscriptionRepository.find.mockResolvedValue(subscriptions);
 
-      // Act
-      const result = await service.findByUser(userId);
+      const result = await service.findOverduePendingSubscriptions();
 
-      // Assert
-      expect(result).toHaveLength(2);
+      expect(result).toEqual(subscriptions);
+
       expect(mockSubscriptionRepository.find).toHaveBeenCalledWith({
-        where: { user: { id: userId } },
-        relations: ['plan'],
-      });
-    });
-
-    it('should include subscription metadata in history', async () => {
-      // Arrange
-      const userId = 'user-001';
-      const mockUser = createMockUser({ id: userId });
-      const mockPlan = createMockPlan();
-      const mockSubscription = createMockSubscription({
-        user: mockUser,
-        plan: mockPlan,
-      });
-
-      mockSubscriptionRepository.find.mockResolvedValue([mockSubscription]);
-
-      // Act
-      const result = await service.findByUser(userId);
-
-      // Assert
-      expect(result[0].user).toBeDefined();
-      expect(result[0].plan).toBeDefined();
-      expect(result[0].startDate).toBeDefined();
-      expect(result[0].expiresAt).toBeDefined();
-    });
-
-    it('should distinguish subscription status in results', async () => {
-      // Arrange
-      const userId = 'user-001';
-      const mockUser = createMockUser({ id: userId });
-      const now = new Date();
-      const activeSubscription = createMockSubscription({
-        user: mockUser,
-        active: true,
-        canceledAt: null,
-      });
-      const cancelledSubscription = createMockSubscription({
-        user: mockUser,
-        active: false,
-        canceledAt: now,
-      });
-
-      mockSubscriptionRepository.find.mockResolvedValue([
-        activeSubscription,
-        cancelledSubscription,
-      ]);
-
-      // Act
-      const result = await service.findByUser(userId);
-
-      // Assert
-      expect(result[0].active).toBe(true);
-      expect(result[0].canceledAt).toBeNull();
-      expect(result[1].active).toBe(false);
-      expect(result[1].canceledAt).toBeDefined();
-    });
-
-    it('should retrieve all subscriptions with relations', async () => {
-      // Arrange
-      const mockSubscriptions = [
-        createMockSubscription(),
-        createMockSubscription({ id: 'sub-002' }),
-      ];
-
-      mockSubscriptionRepository.find.mockResolvedValue(mockSubscriptions);
-
-      // Act
-      const result = await service.findAll();
-
-      // Assert
-      expect(result).toHaveLength(2);
-      expect(mockSubscriptionRepository.find).toHaveBeenCalledWith({
+        where: {
+          status: SubscriptionStatus.PENDING_PAYMENT,
+          paymentDueAt: expect.any(Object),
+        },
         relations: ['user', 'plan'],
       });
+    });
+  });
+
+  describe('expireOverdueSubscriptions', () => {
+    it('should expire all overdue pending subscriptions', async () => {
+      const subscriptions = [
+        createMockSubscription({
+          id: 'sub-001',
+          status: SubscriptionStatus.PENDING_PAYMENT,
+        }),
+        createMockSubscription({
+          id: 'sub-002',
+          status: SubscriptionStatus.PENDING_PAYMENT,
+        }),
+      ];
+
+      mockSubscriptionRepository.find.mockResolvedValue(subscriptions);
+
+      mockSubscriptionRepository.findOne
+        .mockResolvedValueOnce(subscriptions[0])
+        .mockResolvedValueOnce(subscriptions[1]);
+
+      mockSubscriptionRepository.save.mockImplementation(
+        (entity: Subscription) => entity,
+      );
+
+      const result = await service.expireOverdueSubscriptions();
+
+      expect(result).toBe(2);
+      expect(mockSubscriptionRepository.save).toHaveBeenCalledTimes(2);
+      expect(mockPublisher.publish).toHaveBeenCalledTimes(2);
+    });
+
+    it('should return zero when there are no overdue subscriptions', async () => {
+      mockSubscriptionRepository.find.mockResolvedValue([]);
+
+      const result = await service.expireOverdueSubscriptions();
+
+      expect(result).toBe(0);
+      expect(mockSubscriptionRepository.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('expireSubscription', () => {
+    it('should expire an active subscription', async () => {
+      const subscription = createMockSubscription({
+        status: SubscriptionStatus.ACTIVE,
+        startDate: new Date(),
+        expiresAt: new Date(Date.now() - 60_000),
+        paymentDueAt: null,
+      });
+
+      mockSubscriptionRepository.findOne.mockResolvedValue(subscription);
+      mockSubscriptionRepository.save.mockImplementation(
+        (entity: Subscription) => entity,
+      );
+
+      const result = await service.expireSubscription(subscription.id);
+
+      expect(result.status).toBe(SubscriptionStatus.EXPIRED);
+
+      expect(mockPublisher.publish).toHaveBeenCalledTimes(1);
+    });
+
+    it('should reject expiration if subscription is not active', async () => {
+      const subscription = createMockSubscription({
+        status: SubscriptionStatus.PENDING_PAYMENT,
+      });
+
+      mockSubscriptionRepository.findOne.mockResolvedValue(subscription);
+
+      await expect(service.expireSubscription(subscription.id)).rejects.toThrow(
+        BadRequestException,
+      );
+
+      expect(mockSubscriptionRepository.save).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('findExpiredSubscriptions', () => {
+    it('should find active subscriptions whose billing period has expired', async () => {
+      const subscriptions = [
+        createMockSubscription({
+          status: SubscriptionStatus.ACTIVE,
+          expiresAt: new Date(Date.now() - 60_000),
+        }),
+      ];
+
+      mockSubscriptionRepository.find.mockResolvedValue(subscriptions);
+
+      const result = await service.findExpiredSubscriptions();
+
+      expect(result).toEqual(subscriptions);
+
+      expect(mockSubscriptionRepository.find).toHaveBeenCalledWith({
+        where: {
+          status: SubscriptionStatus.ACTIVE,
+          expiresAt: expect.any(Object),
+        },
+        relations: ['user', 'plan'],
+      });
+    });
+  });
+
+  describe('expireActiveSubscriptions', () => {
+    it('should expire all active subscriptions whose billing period has ended', async () => {
+      const subscriptions = [
+        createMockSubscription({
+          id: 'sub-001',
+          status: SubscriptionStatus.ACTIVE,
+        }),
+        createMockSubscription({
+          id: 'sub-002',
+          status: SubscriptionStatus.ACTIVE,
+        }),
+      ];
+
+      mockSubscriptionRepository.find.mockResolvedValue(subscriptions);
+
+      mockSubscriptionRepository.findOne
+        .mockResolvedValueOnce(subscriptions[0])
+        .mockResolvedValueOnce(subscriptions[1]);
+
+      mockSubscriptionRepository.save.mockImplementation(
+        (entity: Subscription) => entity,
+      );
+
+      const result = await service.expireActiveSubscriptions();
+
+      expect(result).toBe(2);
+      expect(mockSubscriptionRepository.save).toHaveBeenCalledTimes(2);
+      expect(mockPublisher.publish).toHaveBeenCalledTimes(2);
+    });
+
+    it('should return zero when there are no expired active subscriptions', async () => {
+      mockSubscriptionRepository.find.mockResolvedValue([]);
+
+      const result = await service.expireActiveSubscriptions();
+
+      expect(result).toBe(0);
+      expect(mockSubscriptionRepository.save).not.toHaveBeenCalled();
     });
   });
 
   describe('findOne', () => {
     it('should retrieve single subscription by id', async () => {
-      // Arrange
-      const subscriptionId = 'sub-001';
-      const mockSubscription = createMockSubscription({ id: subscriptionId });
+      const mockSubscription = createMockSubscription();
 
       mockSubscriptionRepository.findOne.mockResolvedValue(mockSubscription);
 
-      // Act
-      const result = await service.findOne(subscriptionId);
+      const result = await service.findOne(mockSubscription.id);
 
-      // Assert
-      expect(result).toBeDefined();
-      expect(result.id).toBe(subscriptionId);
+      expect(result).toBe(mockSubscription);
       expect(mockSubscriptionRepository.findOne).toHaveBeenCalledWith({
-        where: { id: subscriptionId },
+        where: { id: mockSubscription.id },
         relations: ['user', 'plan'],
       });
     });
 
     it('should throw NotFoundException if subscription not found', async () => {
-      // Arrange
-      const subscriptionId = 'invalid-sub';
-
       mockSubscriptionRepository.findOne.mockResolvedValue(null);
 
-      // Act & Assert
-      await expect(service.findOne(subscriptionId)).rejects.toThrow(
+      await expect(service.findOne('invalid-sub')).rejects.toThrow(
         NotFoundException,
       );
     });
   });
 
+  describe('findByUser', () => {
+    it('should return all subscriptions for a user', async () => {
+      const userId = 'user-001';
+
+      const subscriptions = [
+        createMockSubscription({
+          user: createMockUser({ id: userId }),
+          status: SubscriptionStatus.ACTIVE,
+        }),
+        createMockSubscription({
+          id: 'sub-002',
+          user: createMockUser({ id: userId }),
+          status: SubscriptionStatus.CANCELLED,
+          canceledAt: new Date(),
+        }),
+      ];
+
+      mockSubscriptionRepository.find.mockResolvedValue(subscriptions);
+
+      const result = await service.findByUser(userId);
+
+      expect(result).toHaveLength(2);
+
+      expect(mockSubscriptionRepository.find).toHaveBeenCalledWith({
+        where: {
+          user: { id: userId },
+        },
+        relations: ['plan'],
+      });
+    });
+
+    it('should preserve subscription status in history', async () => {
+      const subscriptions = [
+        createMockSubscription({
+          status: SubscriptionStatus.ACTIVE,
+        }),
+        createMockSubscription({
+          id: 'sub-002',
+          status: SubscriptionStatus.CANCELLED,
+          canceledAt: new Date(),
+        }),
+        createMockSubscription({
+          id: 'sub-003',
+          status: SubscriptionStatus.EXPIRED,
+        }),
+      ];
+
+      mockSubscriptionRepository.find.mockResolvedValue(subscriptions);
+
+      const result = await service.findByUser('user-001');
+
+      expect(result[0].status).toBe(SubscriptionStatus.ACTIVE);
+      expect(result[1].status).toBe(SubscriptionStatus.CANCELLED);
+      expect(result[2].status).toBe(SubscriptionStatus.EXPIRED);
+    });
+  });
+
+  describe('findAll', () => {
+    it('should retrieve all subscriptions with relations', async () => {
+      const subscriptions = [
+        createMockSubscription(),
+        createMockSubscription({
+          id: 'sub-002',
+        }),
+      ];
+
+      mockSubscriptionRepository.find.mockResolvedValue(subscriptions);
+
+      const result = await service.findAll();
+
+      expect(result).toHaveLength(2);
+
+      expect(mockSubscriptionRepository.find).toHaveBeenCalledWith({
+        relations: ['user', 'plan'],
+      });
+    });
+  });
+
   describe('countActiveSubscriptionsByPlan', () => {
     it('should count active subscriptions for a plan', async () => {
-      // Arrange
-      const planId = 'plan-001';
-
       mockSubscriptionRepository.count.mockResolvedValue(5);
 
-      // Act
-      const result = await service.countActiveSubscriptionsByPlan(planId);
+      const result = await service.countActiveSubscriptionsByPlan('plan-001');
 
-      // Assert
       expect(result).toBe(5);
       expect(mockSubscriptionRepository.count).toHaveBeenCalledWith({
-        where: { plan: { id: planId }, active: true },
+        where: { plan: { id: 'plan-001' }, status: SubscriptionStatus.ACTIVE },
       });
     });
 
     it('should return zero if no active subscriptions for plan', async () => {
-      // Arrange
-      const planId = 'plan-001';
-
       mockSubscriptionRepository.count.mockResolvedValue(0);
 
-      // Act
-      const result = await service.countActiveSubscriptionsByPlan(planId);
+      const result = await service.countActiveSubscriptionsByPlan('plan-001');
 
-      // Assert
       expect(result).toBe(0);
     });
   });
