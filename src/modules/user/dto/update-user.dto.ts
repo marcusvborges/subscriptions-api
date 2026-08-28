@@ -8,11 +8,11 @@ export class UpdateUserDto {
   @IsString()
   @IsEmail()
   @IsNotEmpty()
-  email!: string;
+  email?: string;
 
   @ApiProperty({
     example: 'User Updated',
   })
   @IsNotEmpty()
-  fullName!: string;
+  fullName?: string;
 }

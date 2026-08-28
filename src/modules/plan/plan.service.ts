@@ -13,6 +13,10 @@ import { Plan } from './entities/plan.entity';
 import { PlanPrice } from './entities/plan-price.entity';
 import { Repository } from 'typeorm';
 import { SubscriptionService } from '../subscription/subscription.service';
+import { DomainEventPublisherService } from '../messaging/publishers/domain-event.publisher';
+import { PlanCreatedEvent } from '../messaging/events/plan/plan-created.event';
+import { PlanUpdatedEvent } from '../messaging/events/plan/plan-updated.event';
+import { PlanDeletedEvent } from '../messaging/events/plan/plan-deleted.event';
 
 @Injectable()
 export class PlanService {
@@ -22,6 +26,7 @@ export class PlanService {
     @InjectRepository(PlanPrice)
     private readonly planPriceRepository: Repository<PlanPrice>,
     private readonly subscriptionService: SubscriptionService,
+    private readonly publisher: DomainEventPublisherService,
   ) {}
 
   async create(createPlanDto: CreatePlanDto): Promise<Plan> {
@@ -31,8 +36,18 @@ export class PlanService {
 
     if (eixistingPlan) throw new ConflictException('Plan already exists');
 
-    const newPlan = this.planRepository.create(createPlanDto);
-    return this.planRepository.save(newPlan);
+    const plan = this.planRepository.create(createPlanDto);
+
+    await this.planRepository.save(plan);
+
+    this.publisher.publish(
+      new PlanCreatedEvent({
+        planId: plan.id,
+        name: plan.name,
+      }),
+    );
+
+    return plan;
   }
 
   async findAll(activeOnly = true): Promise<Plan[]> {
@@ -56,7 +71,17 @@ export class PlanService {
   async update(id: string, updatePlanDto: UpdatePlanDto): Promise<Plan> {
     const plan = await this.findOne(id);
     Object.assign(plan, updatePlanDto);
-    return this.planRepository.save(plan);
+
+    const updatedPlan = await this.planRepository.save(plan);
+
+    this.publisher.publish(
+      new PlanUpdatedEvent({
+        planId: updatedPlan.id,
+        name: updatedPlan.name,
+      }),
+    );
+
+    return updatedPlan;
   }
 
   async remove(id: string) {
@@ -72,6 +97,13 @@ export class PlanService {
 
     await this.planRepository.softRemove(plan);
 
+    this.publisher.publish(
+      new PlanDeletedEvent({
+        planId: plan.id,
+        name: plan.name,
+      }),
+    );
+
     return { message: 'Plan removed successfully' };
   }
 
@@ -79,7 +111,6 @@ export class PlanService {
     planId: string,
     createPriceDto: CreatePriceDto,
   ): Promise<PlanPrice> {
-    // Validate pricing: must be positive
     if (createPriceDto.amount <= 0) {
       throw new BadRequestException('Price amount must be greater than 0');
     }
