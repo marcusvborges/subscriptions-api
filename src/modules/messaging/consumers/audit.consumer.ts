@@ -1,41 +1,22 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
-import { RabbitMQService } from '../rabbitmq/rabbitmq.service';
-import { TypedConfigService } from '../../config/typed-config.service';
+import { Injectable } from '@nestjs/common';
 import { DomainEvent } from '../contracts/domain-event.interface';
+import { BaseConsumer } from './base.consumer';
 
 @Injectable()
-export class AuditConsumer implements OnModuleInit {
-  private readonly logger = new Logger(AuditConsumer.name);
+export class AuditConsumer extends BaseConsumer {
+  protected readonly queue = this.configService.get('RABBITMQ_AUDIT_QUEUE');
+  protected readonly routingKey = '#';
+  private readonly processedEvents = new Set<string>();
 
-  constructor(
-    private readonly rabbitMQService: RabbitMQService,
-    private readonly configService: TypedConfigService,
-  ) {}
+  protected handle(event: DomainEvent): void {
+    if (this.processedEvents.has(event.eventId)) {
+      this.logger.log(`[AUDIT] Event already processed: ${event.eventId}`);
+      return;
+    }
 
-  async onModuleInit(): Promise<void> {
-    const channel = this.rabbitMQService.getChannel();
+    this.processedEvents.add(event.eventId);
 
-    const exchange = this.configService.get('RABBITMQ_EXCHANGE');
-    const queueName = this.configService.get('RABBITMQ_AUDIT_QUEUE');
-
-    const { queue } = await channel.assertQueue(queueName, {
-      durable: true,
-    });
-
-    await channel.bindQueue(queue, exchange, '#');
-
-    await channel.consume(queue, (message) => {
-      if (!message) {
-        return;
-      }
-
-      const event = JSON.parse(message.content.toString()) as DomainEvent;
-
-      this.logger.log(`[AUDIT] ${event.eventType}`);
-
-      this.logger.debug(JSON.stringify(event, null, 2));
-
-      channel.ack(message);
-    });
+    this.logger.log(`[AUDIT] ${event.eventType}`);
+    this.logger.debug(JSON.stringify(event, null, 2));
   }
 }
