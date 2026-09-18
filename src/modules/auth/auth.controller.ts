@@ -14,8 +14,8 @@ import { LoginDto } from './dto/login.dto';
 import { CurrentUser } from './decorators/current-user.decorator';
 import type { JwtPayload } from './interfaces/jwt-payload.interface';
 import type { Response } from 'express';
-import { AuthGuard } from '@nestjs/passport';
 import type { RequestWithCookies } from './interfaces/request-with-cookies';
+import { JwtAuthGuard } from './guards/jwt-auth-guard';
 
 @Controller('auth')
 export class AuthController {
@@ -43,7 +43,7 @@ export class AuthController {
       maxAge: 1000 * 60 * 60 * 24 * 7,
     });
 
-    return { accessToken, user };
+    return { user };
   }
 
   @Post('register')
@@ -82,7 +82,7 @@ export class AuthController {
     return { message: 'Token refreshed' };
   }
 
-  @UseGuards(AuthGuard('jwt'))
+  @UseGuards(JwtAuthGuard)
   @Post('logout')
   async logout(
     @CurrentUser() user: JwtPayload,
@@ -96,6 +96,7 @@ export class AuthController {
     return result;
   }
 
+  @UseGuards(JwtAuthGuard)
   @Get('me')
   getProfile(@CurrentUser() user: JwtPayload) {
     return user;

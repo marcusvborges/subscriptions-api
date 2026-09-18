@@ -11,7 +11,8 @@ export const envSchema = z.object({
   DB_NAME: z.string(),
 
   JWT_SECRET: z.string().min(1),
-  JWT_EXPIRATION: z.coerce.number().positive(),
+  JWT_ACCESS_EXPIRATION: z.coerce.number().positive(),
+  JWT_REFRESH_EXPIRATION: z.coerce.number().positive(),
 
   REDIS_URL: z.string().min(1),
 

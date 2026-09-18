@@ -20,9 +20,6 @@ import { TypedConfigService } from '../config/typed-config.service';
       inject: [TypedConfigService],
       useFactory: (config: TypedConfigService) => ({
         secret: config.get('JWT_SECRET'),
-        signOptions: {
-          expiresIn: Number(config.get('JWT_EXPIRATION')),
-        },
       }),
     }),
     UserModule,

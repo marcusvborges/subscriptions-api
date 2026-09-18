@@ -10,6 +10,7 @@ import { RefreshToken } from './entities/refresh-token.entity';
 import { Repository } from 'typeorm';
 import { ResponseUserDto } from '../user/dto/response-user.dto';
 import { JwtPayload } from './interfaces/jwt-payload.interface';
+import { TypedConfigService } from '../config/typed-config.service';
 
 @Injectable()
 export class AuthService {
@@ -19,6 +20,7 @@ export class AuthService {
     private readonly jwtService: JwtService,
     private readonly userService: UserService,
     private readonly hashService: HashService,
+    private readonly configService: TypedConfigService,
   ) {}
 
   async login(loginDto: LoginDto) {
@@ -34,14 +36,14 @@ export class AuthService {
 
     const hashRefresh = await this.hashService.hash(refreshToken);
 
-    const refresEntity = this.refreshTokenRepository.create({
+    const refreshEntity = this.refreshTokenRepository.create({
       token: hashRefresh,
       expiresAt: refreshExpires,
       revoked: false,
       user,
     });
 
-    await this.refreshTokenRepository.save(refresEntity);
+    await this.refreshTokenRepository.save(refreshEntity);
 
     return {
       accessToken,
@@ -152,18 +154,33 @@ export class AuthService {
       role: user.role,
     };
 
-    const accessToken = this.jwtService.sign(payload, {
-      expiresIn: '15m',
-    });
-
-    const refreshExpires = new Date();
-    refreshExpires.setDate(refreshExpires.getDate() + 7);
-
-    const refreshToken = this.jwtService.sign(
-      { sub: user.id },
-      { expiresIn: '7d' },
+    const accessExpiration = Number(
+      this.configService.get('JWT_ACCESS_EXPIRATION'),
     );
 
-    return { accessToken, refreshToken, refreshExpires };
+    const refreshExpiration = Number(
+      this.configService.get('JWT_REFRESH_EXPIRATION'),
+    );
+
+    const accessToken = this.jwtService.sign(payload, {
+      expiresIn: accessExpiration,
+    });
+
+    const refreshToken = this.jwtService.sign(
+      {
+        sub: user.id,
+      },
+      {
+        expiresIn: refreshExpiration,
+      },
+    );
+
+    const refreshExpires = new Date(Date.now() + refreshExpiration * 1000);
+
+    return {
+      accessToken,
+      refreshToken,
+      refreshExpires,
+    };
   }
 }
