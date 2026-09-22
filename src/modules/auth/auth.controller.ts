@@ -12,10 +12,10 @@ import { AuthService } from './auth.service';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { CurrentUser } from './decorators/current-user.decorator';
-import type { JwtPayload } from './interfaces/jwt-payload.interface';
 import type { Response } from 'express';
 import type { RequestWithCookies } from './interfaces/request-with-cookies';
 import { JwtAuthGuard } from './guards/jwt-auth-guard';
+import type { AuthUser } from './interfaces/auth-user.interface';
 
 @Controller('auth')
 export class AuthController {
@@ -85,10 +85,10 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @Post('logout')
   async logout(
-    @CurrentUser() user: JwtPayload,
+    @CurrentUser('id') userId: string,
     @Res({ passthrough: true }) res: Response,
   ) {
-    const result = await this.authService.logout(user.sub);
+    const result = await this.authService.logout(userId);
 
     res.clearCookie('accessToken');
     res.clearCookie('refreshToken');
@@ -98,7 +98,7 @@ export class AuthController {
 
   @UseGuards(JwtAuthGuard)
   @Get('me')
-  getProfile(@CurrentUser() user: JwtPayload) {
-    return user;
+  getProfile(@CurrentUser() user: AuthUser) {
+    return this.authService.getProfile(user.id);
   }
 }

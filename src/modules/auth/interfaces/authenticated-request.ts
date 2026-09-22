@@ -1,6 +1,6 @@
 import { Request } from 'express';
-import { JwtPayload } from '../../auth/interfaces/jwt-payload.interface';
+import type { AuthUser } from './auth-user.interface';
 
 export interface AuthenticatedRequest extends Request {
-  user: JwtPayload;
+  user: AuthUser;
 }

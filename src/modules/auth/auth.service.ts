@@ -50,6 +50,7 @@ export class AuthService {
       refreshToken,
       user: {
         id: user.id,
+        fullName: user.fullName,
         email: user.email,
         role: user.role,
       },
@@ -72,6 +73,21 @@ export class AuthService {
       .execute();
 
     return { message: 'User logged out of all devices' };
+  }
+
+  async getProfile(userId: string) {
+    const user = await this.userService.findOne(userId);
+
+    if (!user) {
+      throw new UnauthorizedException('User not found');
+    }
+
+    return {
+      id: user.id,
+      fullName: user.fullName,
+      email: user.email,
+      role: user.role,
+    };
   }
 
   private async validateUserCredentials(

@@ -1,18 +1,18 @@
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
 
-import { JwtPayload } from '../interfaces/jwt-payload.interface';
-import { AuthenticatedRequest } from '../interfaces/authenticated-request';
+import type { AuthUser } from '../interfaces/auth-user.interface';
+import type { AuthenticatedRequest } from '../interfaces/authenticated-request';
 
 export const CurrentUser = createParamDecorator(
   (
-    data: keyof JwtPayload | undefined,
+    data: keyof AuthUser | undefined,
     context: ExecutionContext,
-  ): JwtPayload | JwtPayload[keyof JwtPayload] => {
+  ): AuthUser | AuthUser[keyof AuthUser] => {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
 
     const user = request.user;
 
-    if (!data) {
+    if (data === undefined) {
       return user;
     }
 
